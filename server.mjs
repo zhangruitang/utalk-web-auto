@@ -23,7 +23,14 @@ const API_TOKEN = crypto.randomUUID();
 
 /* 严格按主机名判断，避免 utalk.unipus.cn.evil.com 这类地址被误认 */
 const hostOf = (u) => { try { return new URL(u).hostname.toLowerCase(); } catch { return ""; } };
-const isHost = (u, list) => list.includes(hostOf(u));
+const isHost = (u, list) => {
+  try {
+    const x = new URL(u);
+    return x.protocol === "https:" && list.includes(x.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+};
 const UTALK_HOSTS = ["utalk.unipus.cn"];
 const CONTENT_HOSTS = ["ucontent.unipus.cn"];
 const SSO_HOSTS = ["sso.unipus.cn"];
@@ -71,6 +78,7 @@ const status = (text, opt = {}) => {
 };
 
 /* ============================ 浏览器 ============================ */
+let browser = null;
 let ctx = null;
 let workTab = null;
 let panelTab = null;
@@ -96,7 +104,9 @@ async function connect() {
 let browserPromise = null;
 
 async function ensureBrowser() {
-  if (ctx) return ctx;
+  if (browser && browser.isConnected() && ctx) return ctx;
+  browser = null;
+  ctx = null;
   if (browserPromise) return browserPromise;
   browserPromise = startBrowser();
   try {
@@ -108,7 +118,12 @@ async function ensureBrowser() {
 
 async function startBrowser() {
   let b = await connect();
-  if (b) { ctx = b.contexts()[0]; return ctx; }
+  if (b) {
+    browser = b;
+    ctx = b.contexts()[0];
+    b.on("disconnected", () => { browser = null; ctx = null; });
+    return ctx;
+  }
 
   const exe = [
     "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
@@ -133,7 +148,12 @@ async function startBrowser() {
     for (let i = 0; i < 24; i++) {
       await sleep(500);
       b = await connect();
-      if (b) { ctx = b.contexts()[0]; return ctx; }
+      if (b) {
+        browser = b;
+        ctx = b.contexts()[0];
+        b.on("disconnected", () => { browser = null; ctx = null; });
+        return ctx;
+      }
     }
   }
   throw new Error("Chrome 启动失败：端口 " + CDP + " 无响应");
@@ -291,12 +311,14 @@ async function openPlayer(course) {
   const panelPrefix = `http://127.0.0.1:${PORT}`;
 
   /* 点击后新开的页面都可能是播放器，口语课并不在 ucontent 域名下 */
+  let adopted = false;
   const adoptNew = () => {
     const found = ctx.pages().find(
       (x) => !before.has(x) && !x.url().startsWith(panelPrefix) && !isHost(x.url(), SSO_HOSTS)
     );
     if (!found) return null;
     owned.add(found);
+    adopted = true;
     if (!isHost(found.url(), CONTENT_HOSTS)) log(`播放器打开在 ${hostOf(found.url()) || "未知页面"}`);
     return found;
   };
@@ -363,7 +385,7 @@ async function openPlayer(course) {
     }
   }
 
-  if (!isHost(target.url(), CONTENT_HOSTS)) {
+  if (!isHost(target.url(), CONTENT_HOSTS) && !adopted) {
     const frame = tab.frames().find((f) => isHost(f.url(), CONTENT_HOSTS));
     if (frame) throw new Error("播放器以内嵌框架打开，暂不支持");
     throw new Error(`打不开播放器页面，当前地址 ${String(target.url()).slice(0, 70)}`);
@@ -752,11 +774,13 @@ async function resume() {
 
 /* ============================ HTTP ============================ */
 const app = express();
+app.set("case sensitive routing", true);
 app.use(express.json());
 
 /* 所有 POST 控制接口必须携带同源令牌，且来源必须是本机面板 */
 app.use((req, res, next) => {
-  if (req.method !== "POST" || !req.path.startsWith("/api/")) return next();
+  if (req.method === "GET" || req.method === "HEAD") return next();
+  if (!/^\/api\//i.test(req.path)) return next();
   if (req.get("x-utalk-token") !== API_TOKEN) {
     return res.status(403).json({ ok: false, error: "请求来源未通过校验" });
   }
