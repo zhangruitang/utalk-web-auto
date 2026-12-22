@@ -7,7 +7,6 @@ node_modules/
 *.log
 *.err
 *.png
-.taste-skill/
 
 # 系统文件
 Thumbs.db

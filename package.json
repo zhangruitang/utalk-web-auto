@@ -1,6 +1,6 @@
 {
-  "name": "utalk",
-  "version": "3.0.0",
+  "name": "utalk-console",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "engines": { "node": ">=20" },
