@@ -2,7 +2,7 @@
 
 Utalk 课程自动完成工具，在本机运行，通过浏览器操作 Utalk 网页端。取得登录会话后，自动读取账号下的课程与训练，逐项完成学习与提交。
 
-个人项目，与 Unipus 无关联。详见 [免责声明](DISCLAIMER.md) 与 [MIT 许可证](LICENSE)。
+本项目与 Unipus 及其运营方无隶属或合作关系。使用前请阅读 [免责声明](DISCLAIMER.md)，许可条款见 [LICENSE](LICENSE)。
 
 ## 适用范围
 
