@@ -7,22 +7,25 @@ setlocal
 set "NODE_DIR="
 set "NPM_CMD=npm"
 
-rem 1) prefer Node.js already installed on the machine
+rem 1) use system Node.js when it is 18 or newer
 where node >nul 2>nul
-if not errorlevel 1 (
-  set "NODE_DIR="
-  goto :have_node
-)
+if errorlevel 1 goto :try_runtime
+set "NODE_MAJOR="
+for /f "tokens=1 delims=." %%a in ('node -p "process.versions.node" 2^>nul') do set "NODE_MAJOR=%%a"
+if not defined NODE_MAJOR goto :try_runtime
+if %NODE_MAJOR% LSS 18 goto :try_runtime
+goto :have_node
 
 rem 2) reuse a previously downloaded runtime
+:try_runtime
 if exist "%~dp0.runtime\node.exe" (
   set "NODE_DIR=%~dp0.runtime"
   set "NPM_CMD=%~dp0.runtime\npm.cmd"
   goto :have_node
 )
 
-rem 3) download a portable Node.js runtime (one time, needs network)
-echo [setup] Node.js not found, downloading runtime...
+rem 3) download a portable Node.js runtime, one time, needs network
+echo [setup] Node.js 18+ not found, downloading portable runtime...
 set "ZIP=%TEMP%\utalk-node.zip"
 set "PS=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
 "%PS%" -NoProfile -ExecutionPolicy Bypass -Command "$ProgressPreference='SilentlyContinue'; Invoke-WebRequest -Uri 'https://nodejs.org/dist/v20.18.1/node-v20.18.1-win-x64.zip' -OutFile '%ZIP%'; Expand-Archive -Path '%ZIP%' -DestinationPath '%~dp0.runtime' -Force; Remove-Item '%ZIP%' -Force"
