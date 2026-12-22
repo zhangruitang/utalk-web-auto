@@ -176,7 +176,7 @@ async function openLoginPage() {
   if (!/sso\.unipus\.cn/.test(p.url())) await p.goto(SSO_URL, { waitUntil: "domcontentloaded", timeout: 30000 }).catch(() => {});
   await ensurePanel();
   for (const q of ctx.pages()) {
-    if (/^(chrome:\/\/(newtab|new-tab-page)\/?|about:blank)$/i.test(q.url())) await safeClose(q);
+    if (/^(chrome:\/\/(newtab|new-tab-page|intro|welcome)\/?|about:blank)$/i.test(q.url())) await safeClose(q);
   }
   await p.bringToFront().catch(() => {});
   S.phase = "login";
@@ -741,7 +741,7 @@ const server = app.listen(PORT, "127.0.0.1", async () => {
 
     // 面板已就位，再清掉启动时留下的空白页
     for (const q of ctx.pages()) {
-      if (/^(chrome:\/\/(newtab|new-tab-page)\/?|about:blank)$/i.test(q.url())) await safeClose(q);
+      if (/^(chrome:\/\/(newtab|new-tab-page|intro|welcome)\/?|about:blank)$/i.test(q.url())) await safeClose(q);
     }
 
     const ssoPages = ctx.pages().filter((x) => /sso\.unipus\.cn/.test(x.url()));
