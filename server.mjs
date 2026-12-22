@@ -122,7 +122,7 @@ async function safeClose(page) {
     const alive = ctx.pages().filter((x) => !x.isClosed());
     if (alive.length <= 1) return;
   } catch { return; }
-  await page.close().catch(() => {});
+  await Promise.race([page.close().catch(() => {}), sleep(3000)]);
 }
 
 async function newTab(url) {
@@ -167,16 +167,20 @@ async function anyLoggedIn() {
   return false;
 }
 
+/* Chrome 自带的空白页与欢迎页，可直接复用成登录页 */
+const isBlankTab = (x) => /^(chrome:\/\/(newtab|new-tab-page|intro|welcome)\/?|about:blank)$/i.test(x.url());
+
 /* 把官方登录页推到前台，用户自己输账号密码 */
 async function openLoginPage() {
   // 已经开着登录页就直接复用，不再新开标签
   let p = ctx.pages().find((x) => !x.isClosed() && /sso\.unipus\.cn/.test(x.url()));
+  if (!p) p = ctx.pages().find((x) => !x.isClosed() && isBlankTab(x));
   if (!p) p = workTab && !workTab.isClosed() ? workTab : await newTab();
   workTab = p;
   if (!/sso\.unipus\.cn/.test(p.url())) await p.goto(SSO_URL, { waitUntil: "domcontentloaded", timeout: 30000 }).catch(() => {});
   await ensurePanel();
   for (const q of ctx.pages()) {
-    if (/^(chrome:\/\/(newtab|new-tab-page|intro|welcome)\/?|about:blank)$/i.test(q.url())) await safeClose(q);
+    if (q !== p && /^(chrome:\/\/(newtab|new-tab-page)\/?|about:blank)$/i.test(q.url())) await safeClose(q);
   }
   await p.bringToFront().catch(() => {});
   S.phase = "login";
@@ -739,9 +743,9 @@ const server = app.listen(PORT, "127.0.0.1", async () => {
     else panelTab = await newTab(`http://127.0.0.1:${PORT}/`);
     for (const extra of panels.slice(1)) await safeClose(extra);
 
-    // 面板已就位，再清掉启动时留下的空白页
+    // 面板已就位，再清掉启动时留下的空白页（欢迎页留给登录页复用）
     for (const q of ctx.pages()) {
-      if (/^(chrome:\/\/(newtab|new-tab-page|intro|welcome)\/?|about:blank)$/i.test(q.url())) await safeClose(q);
+      if (/^(chrome:\/\/(newtab|new-tab-page)\/?|about:blank)$/i.test(q.url())) await safeClose(q);
     }
 
     const ssoPages = ctx.pages().filter((x) => /sso\.unipus\.cn/.test(x.url()));
