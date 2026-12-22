@@ -1,0 +1,403 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>刷课控制台</title>
+<script>
+  try {
+    const saved = localStorage.getItem("utalk.theme");
+    const sys = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    document.documentElement.dataset.theme = saved || sys;
+  } catch { document.documentElement.dataset.theme = "light"; }
+</script>
+<style>
+  :root{
+    --step:8px;
+    /* 亮色（默认） */
+    --paper:#fdfcf9; --card:#ffffff; --ink:#17150f; --ink-2:#3d3a32; --muted:#8b8577;
+    --hair:#e6e1d5; --hair-2:#eee9dd;
+    --inset:#faf8f2; --inset-head:rgba(255,255,255,.45);
+    --track:#eeeade; --sb-track:rgba(23,21,15,.055); --sb-thumb:#bdb29a;
+    --blue:#33496e; --cyan:#2b5f63; --purple:#5a4a72;
+    --green:#2b6446; --amber:#9c5a1f; --red:#8b352d;
+    --c-idx:#b3ad9d; --c-type:#8a6a1c; --c-skip:#9a948b;
+    --shadow:0 20px 60px -44px rgba(23,21,15,.55),0 1px 0 rgba(23,21,15,.02);
+    --inset-shadow:inset 0 1px 2px rgba(23,21,15,.05);
+  }
+  html[data-theme="dark"]{
+    --paper:#14120f; --card:#1b1815; --ink:#ece7dc; --ink-2:#c6bfb1; --muted:#857e72;
+    --hair:#2e2a24; --hair-2:#262119;
+    --inset:#1f1b17; --inset-head:rgba(255,255,255,.035);
+    --track:#2a251f; --sb-track:rgba(255,255,255,.05); --sb-thumb:#4c453a;
+    --blue:#7f96c6; --cyan:#6fa9ad; --purple:#a68fc7;
+    --green:#6fae8b; --amber:#c99a5e; --red:#c17a72;
+    --c-idx:#6f685c; --c-type:#c6a25a; --c-skip:#7d766a;
+    --shadow:0 24px 70px -46px rgba(0,0,0,.9),0 1px 0 rgba(255,255,255,.02);
+    --inset-shadow:inset 0 1px 2px rgba(0,0,0,.35);
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;overflow:hidden}
+  body{
+    margin:0;background:var(--paper);color:var(--ink);
+    font-family:"华文中宋","STZhongsong","Songti SC","SimSun",serif;
+    -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;
+  }
+  .page{height:100%;display:flex;justify-content:center;align-items:flex-start;
+        padding:calc(var(--step)*3) calc(var(--step)*3) calc(var(--step)*2.5)}
+  .sheet{
+    width:min(720px,100%);max-height:100%;display:flex;flex-direction:column;
+    background:var(--card);border:1px solid var(--hair);border-radius:14px;
+    padding:calc(var(--step)*2.5) calc(var(--step)*3.5) calc(var(--step)*3);
+    box-shadow:var(--shadow);
+  }
+
+
+  /* 顶行 */
+  .top{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:18px;flex:none}
+  .brand{
+    font-size:10px;letter-spacing:.42em;
+    background:linear-gradient(90deg,var(--blue),var(--cyan) 40%,var(--purple) 75%,var(--amber));
+    -webkit-background-clip:text;background-clip:text;color:transparent;opacity:.85;
+  }
+  .acts{display:flex;align-items:center;gap:14px}
+  .act{border:0;background:none;padding:2px 0;font:inherit;font-size:11.5px;letter-spacing:.08em;
+       color:var(--muted);cursor:pointer;transition:color .2s ease}
+  .act:hover{color:var(--ink)}
+  .act.primary{color:var(--ink-2)}
+  .act.danger:hover{color:var(--red)}
+  .act[hidden]{display:none}
+
+  .rule{height:1px;margin:calc(var(--step)*1.5) 0 0;flex:none;
+        background:linear-gradient(90deg,var(--blue),var(--cyan) 55%,var(--purple));opacity:.16}
+
+  /* 状态行 */
+  .status{display:flex;align-items:center;gap:10px;margin-top:calc(var(--step)*1.75);flex:none;
+          font-size:14px;line-height:1.7;color:var(--ink-2)}
+  .steps{display:flex;gap:5px;flex:none}
+  .steps i{width:5px;height:5px;border-radius:50%;background:var(--hair);transition:background .3s,transform .3s}
+  .steps i.on{background:var(--ink-2)}
+  .steps i.cur{background:var(--blue);transform:scale(1.3);box-shadow:0 0 0 3px rgba(51,73,110,.12)}
+  .status .text{flex:1}
+  .status.act .text{color:var(--amber)}
+  .status.bad .text{color:var(--red)}
+  .meta{flex:none;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums;letter-spacing:.04em}
+  .dot-spin{width:7px;height:7px;border:1.4px solid var(--hair);border-top-color:var(--blue);
+            border-radius:50%;animation:spin .9s linear infinite;flex:none;display:none}
+  .dot-spin.on{display:block}
+  .hint{display:none;margin:calc(var(--step)*.75) 0 0 25px;font-size:12px;line-height:1.7;color:var(--amber);flex:none}
+  .hint.on{display:block}
+
+  /* 凹槽模块 */
+  .module{
+    --acc:var(--blue);
+    position:relative;
+    display:none;flex-direction:column;min-height:0;
+    margin-top:calc(var(--step)*1.5);
+    border:1px solid var(--hair);border-left:2px solid var(--acc);border-radius:10px;background:var(--inset);
+    box-shadow:var(--inset-shadow);
+    overflow:hidden;
+  }
+  .module.on{display:flex}
+  .mod-courses{flex:0 1 auto;max-height:56vh;--acc:var(--blue)}
+  .mod-logs{flex:0 1 auto;max-height:30vh;--acc:var(--purple)}
+
+  .mhead{
+    flex:none;display:flex;align-items:baseline;justify-content:space-between;gap:12px;
+    padding:calc(var(--step)*1) calc(var(--step)*1.5);
+    font-size:10.5px;letter-spacing:.22em;color:var(--muted);
+    background:var(--inset-head);border-bottom:1px solid var(--hair-2);
+  }
+  .mhead>span:first-child{color:var(--acc);letter-spacing:.24em}
+  .mbody{
+    flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;
+    scroll-behavior:smooth;
+    padding:calc(var(--step)*1.25) calc(var(--step)*1.5);
+    scrollbar-width:none;
+  }
+  .mbody::-webkit-scrollbar{width:0}
+  /* 自绘滚动指示条 */
+  .sb{position:absolute;top:calc(var(--step)*4.4);right:4px;bottom:calc(var(--step)*.9);width:4px;
+      border-radius:2px;pointer-events:none;opacity:0;transition:opacity .25s ease;background:var(--sb-track)}
+  .sb i{position:absolute;left:0;width:4px;border-radius:2px;background:var(--sb-thumb);min-height:16px;
+        transition:top .08s linear,height .08s linear}
+  .module.can-scroll .sb{opacity:1}
+  .module.can-scroll .mbody{
+    -webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 18px),transparent 100%);
+    mask-image:linear-gradient(to bottom,#000 calc(100% - 18px),transparent 100%);
+  }
+  .module.can-scroll.scrolled .mbody{
+    -webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 14px,#000 calc(100% - 18px),transparent 100%);
+    mask-image:linear-gradient(to bottom,transparent 0,#000 14px,#000 calc(100% - 18px),transparent 100%);
+  }
+
+  /* 课程行 */
+  .row + .row{margin-top:calc(var(--step)*1.25)}
+  .row .line{display:flex;align-items:baseline;justify-content:space-between;gap:16px}
+  .row .name{font-size:15px;letter-spacing:.01em;display:flex;align-items:center;gap:9px}
+  .row .name::before{content:"";width:5px;height:5px;border-radius:50%;background:var(--bar,#33496e);flex:none}
+  .row .num{font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums;letter-spacing:.04em}
+  .bar{position:relative;height:6px;margin-top:8px;background:var(--track);border-radius:3px;overflow:hidden}
+  .bar i{position:absolute;inset:0;transform:scaleX(0);transform-origin:left;border-radius:3px;
+         background:var(--bar,#33496e);
+         transition:transform .9s cubic-bezier(.16,.84,.3,1)}
+  .row.done .bar i{background:linear-gradient(90deg,var(--green),#5c8f92)}
+  .row.muted .name{color:var(--muted)}
+  .row.muted .name::before{opacity:.45}
+  .row.muted .num{color:#b3ad9d}
+  .row.ended .bar i{transform:scaleX(0)!important}
+
+  /* 记录行 */
+  .stream div{font-size:12.5px;line-height:1.95;color:var(--ink-2);font-variant-numeric:tabular-nums;
+              animation:slide .36s cubic-bezier(.2,.7,.2,1) both}
+  .stream .idx{color:var(--c-idx)}
+  .stream .type{color:var(--c-type)}
+  .stream .ok{color:var(--green)}
+  .stream .skip{color:var(--c-skip)}
+  .stream .warn{color:var(--amber)}
+  .stream .err{color:var(--red)}
+
+  .mask{position:fixed;inset:0;background:rgba(23,21,15,.14);display:none;align-items:center;
+        justify-content:center;z-index:9;animation:fade .18s ease both}
+  .mask.on{display:flex}
+  .dialog{width:min(380px,calc(100% - 48px));background:var(--card);border:1px solid var(--hair);
+    border-radius:12px;padding:calc(var(--step)*3);box-shadow:0 30px 70px -40px rgba(23,21,15,.5);
+    animation:pop .22s cubic-bezier(.2,.8,.2,1) both}
+  .dialog h4{margin:0 0 8px;font-size:13px;letter-spacing:.06em;color:var(--red)}
+  .dialog p{margin:0 0 18px;font-size:12.5px;line-height:1.8;color:var(--ink-2)}
+  .dialog button{border:1px solid var(--hair);background:none;border-radius:8px;padding:8px 18px;
+    font:inherit;font-size:12px;cursor:pointer;transition:border-color .2s}
+  .dialog button:hover{border-color:var(--ink-2)}
+
+  @keyframes spin{to{transform:rotate(360deg)}}
+  @keyframes slide{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+  @keyframes fade{from{opacity:0}to{opacity:1}}
+  @keyframes pop{from{opacity:0;transform:translateY(8px) scale(.985)}to{opacity:1;transform:none}}
+  @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+  @media (max-width:480px){.dot-spin{display:none!important}}
+  @media (max-width:780px){
+    .sheet{width:100%}
+  }
+  @media (max-width:420px){
+    .page{padding:calc(var(--step)*3) calc(var(--step)*2)}
+    .sheet{padding:calc(var(--step)*3) calc(var(--step)*3);border-radius:12px}
+    .row .name{font-size:14px}
+  }
+</style>
+
+<div class="page">
+  <div class="sheet">
+    <div class="top">
+      <span class="brand">U T A L K</span>
+      <span class="acts">
+        <button class="act" id="theme" title="切换主题">夜间</button>
+        <button class="act primary" id="start" hidden>开始</button>
+        <button class="act" id="openlogin" hidden>打开登录页</button>
+        <button class="act danger" id="halt" hidden>停止</button>
+        <button class="act primary" id="resume" hidden>继续</button>
+        <button class="act" id="reset" hidden>重新开始</button>
+      </span>
+    </div>
+
+    <div class="rule"></div>
+
+    <div class="status" id="status">
+      <span class="steps" id="steps"><i></i><i></i><i></i></span>
+      <span class="text" id="stext"></span>
+      <span class="dot-spin" id="spin"></span>
+      <span class="meta" id="elapsed"></span>
+    </div>
+    <div class="hint" id="hint"></div>
+
+    <div class="module mod-courses" id="modCourses">
+      <div class="mhead"><span>课程</span><span id="ccount"></span></div>
+      <div class="mbody" id="list"></div>
+      <div class="sb"><i></i></div>
+    </div>
+
+    <div class="module mod-logs" id="modLogs">
+      <div class="mhead"><span>运行记录</span><span id="lcount"></span></div>
+      <div class="mbody stream" id="stream"></div>
+      <div class="sb"><i></i></div>
+    </div>
+  </div>
+</div>
+
+<div class="mask" id="mask">
+  <div class="dialog">
+    <h4 id="dt">提示</h4>
+    <p id="dp"></p>
+    <button id="dok">知道了</button>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[<>&]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;" }[c]));
+const phaseText = { idle: "就绪", login: "等待登录", scan: "读取清单", run: "执行中", paused: "已暂停", done: "已完成", error: "执行异常" };
+let running = false, loggedIn = false, lastState = {}, rows = new Map();
+
+const show = (el, on) => { el.hidden = !on; };
+
+function paint(s) {
+  lastState = s;
+  running = !!s.running;
+  loggedIn = !!s.loggedIn;
+
+  const gno = Number(s.gno || 0);
+  [...$("steps").children].forEach((d, i) => {
+    d.className = i < gno - 1 ? "on" : i === gno - 1 ? "on cur" : "";
+  });
+  const st = $("status");
+  st.classList.toggle("act", !!s.act);
+  st.classList.toggle("bad", gno === 0);
+  $("stext").textContent = s.status || phaseText[s.phase] || "";
+  $("spin").className = "dot-spin" + (running ? " on" : "");
+  $("hint").textContent = s.act ? (s.hint || "") : "";
+  $("hint").classList.toggle("on", !!s.act);
+  tick();
+
+  const paused = s.phase === "paused";
+  const idle = !running && !paused && (s.phase === "idle" || s.phase === "done" || s.phase === "error");
+
+  show($("halt"), running);
+  show($("resume"), paused && !running);
+  show($("reset"), paused && !running);
+  show($("start"), idle && loggedIn);
+  show($("openlogin"), !running && !paused && !loggedIn);
+  if (idle) { $("start").disabled = false; $("start").textContent = s.phase === "done" ? "再来一次" : "开始"; }
+
+  paintCourses(s.courses || []);
+}
+
+const PALETTE_LIGHT = ["#33496e", "#2b5f63", "#5a4a72", "#8a6a1c", "#9c5a1f", "#8b352d", "#2b6446"];
+const PALETTE_DARK = ["#7f96c6", "#6fa9ad", "#a68fc7", "#c6a25a", "#c98f5c", "#c17a72", "#6fae8b"];
+const palette = () => (document.documentElement.dataset.theme === "dark" ? PALETTE_DARK : PALETTE_LIGHT);
+
+function paintCourses(list) {
+  const box = $("list");
+  const seen = new Set();
+  for (const c of list) {
+    const key = String(c.id ?? c.name);
+    seen.add(key);
+    let el = rows.get(key);
+    if (!el) {
+      el = document.createElement("div");
+      el.className = "row";
+      el.innerHTML = `<div class="line"><span class="name"></span><span class="num"></span></div>
+                      <div class="bar"><i></i></div>`;
+      el.querySelector(".name").textContent = c.name || "";
+      box.appendChild(el);
+      rows.set(key, el);
+    }
+    const pal = palette();
+    el.style.setProperty("--bar", pal[[...rows.keys()].indexOf(key) % pal.length] || pal[0]);
+    const kind = c.kind || "run";
+    const finished = kind === "finished";
+    const ended = kind === "ended";
+    const total = c.total || 0, done = c.done || 0;
+    const pct = finished ? 1 : total ? done / total : 0;
+    el.querySelector(".num").textContent =
+      finished ? "已完成" : ended ? "已截止" : total ? `${done} / ${total}` : "—";
+    el.querySelector(".bar i").style.transform = `scaleX(${pct})`;
+    el.classList.toggle("done", pct >= 1 && !ended);
+    el.classList.toggle("muted", finished || ended);
+    el.classList.toggle("ended", ended);
+  }
+  for (const [k, el] of rows) if (!seen.has(k)) { el.remove(); rows.delete(k); }
+
+  $("modCourses").classList.toggle("on", list.length > 0);
+  $("ccount").textContent = list.length ? `${list.length} 项` : "";
+  syncScrollState();
+}
+
+function tick() {
+  const s = lastState;
+  if (!running || !s.since) { $("elapsed").textContent = ""; return; }
+  $("elapsed").textContent = `${Math.max(0, Math.round((Date.now() - s.since) / 1000))}s`;
+}
+setInterval(tick, 1000);
+
+function dialog(title, text) { $("dt").textContent = title; $("dp").textContent = text; $("mask").classList.add("on"); }
+$("dok").onclick = () => $("mask").classList.remove("on");
+
+function renderLog(text, kind) {
+  let cls = kind === "err" ? "err" : kind === "warn" ? "warn" : "";
+  let html = esc(text);
+  html = html.replace(/(第\s*\d+\s*\/\s*\d+\s*项)/g, '<span class="idx">$1</span>');
+  for (const ty of ["视频点读","口语跟读","其他题型","互动题","精读","选择题","填空题","词汇","视频","图文","阅读"]) {
+    html = html.split(`· ${ty} ·`).join(`· <span class="type">${ty}</span> ·`);
+  }
+  html = html.replace(/(得分\s*[\d.]+)/g, '<span class="ok">$1</span>');
+  html = html.replace(/(学习进度已记录|重试成功)/g, '<span class="ok">$1</span>');
+  html = html.replace(/(未检测到题目数据|已跳过)/g, '<span class="skip">$1</span>');
+  html = html.replace(/(频率限制|限流|失败|暂停)/g, '<span class="warn">$1</span>');
+  return `<div class="${cls}">${html}</div>`;
+}
+
+/* 两个模块各自滚动；是否可滚、是否已滚过，都记在模块上 */
+const mods = [$("modCourses"), $("modLogs")];
+for (const mod of mods) {
+  const body = mod.querySelector(".mbody");
+  body.addEventListener("scroll", () => {
+    mod.classList.toggle("scrolled", body.scrollTop > 6);
+    syncScrollState();
+  });
+}
+function syncScrollState() {
+  for (const mod of mods) {
+    const body = mod.querySelector(".mbody");
+    const sb = mod.querySelector(".sb");
+    const over = body.scrollHeight - body.clientHeight;
+    const can = over > 2;
+    mod.classList.toggle("can-scroll", can);
+    if (!sb) continue;
+    if (!can) { sb.firstElementChild.style.height = "0px"; continue; }
+    const track = sb.clientHeight || 1;
+    const h = Math.max(18, Math.round(track * body.clientHeight / body.scrollHeight));
+    const top = Math.round((body.scrollTop / over) * (track - h));
+    sb.firstElementChild.style.height = h + "px";
+    sb.firstElementChild.style.top = top + "px";
+  }
+}
+
+const es = new EventSource("/api/events");
+es.onmessage = (e) => {
+  const m = JSON.parse(e.data);
+  if (m.type === "state") paint(m);
+  if (m.type === "log") {
+    const box = $("stream");
+    $("modLogs").classList.add("on");
+    box.insertAdjacentHTML("beforeend", renderLog(m.text, m.kind));
+    while (box.childElementCount > 200) box.firstElementChild.remove();
+    box.scrollTop = box.scrollHeight;
+    $("lcount").textContent = box.childElementCount + " 条";
+    syncScrollState();
+  }
+};
+
+/* 主题切换 */
+function applyTheme(mode) {
+  document.documentElement.dataset.theme = mode;
+  try { localStorage.setItem("utalk.theme", mode); } catch {}
+  $("theme").textContent = mode === "dark" ? "日间" : "夜间";
+  if (lastState.courses) paintCourses(lastState.courses);
+}
+$("theme").onclick = () => applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+applyTheme(document.documentElement.dataset.theme || "light");
+
+const post = (url) => fetch(url, { method: "POST" });
+
+$("halt").onclick = () => post("/api/stop");
+$("resume").onclick = () => post("/api/resume");
+$("reset").onclick = () => post("/api/reset");
+$("openlogin").onclick = () => post("/api/open-login");
+
+$("start").onclick = async () => {
+  $("start").disabled = true;
+  const r = await fetch("/api/start", { method: "POST" }).then((x) => x.json()).catch(() => ({ ok: false }));
+  if (!r.ok) { $("start").disabled = false; dialog("无法开始", r.error || "服务没有响应"); }
+};
+
+fetch("/api/state").then((r) => r.json()).then(paint).catch(() => {});
+</script>
+</html>
