@@ -65,7 +65,17 @@ let workTab = null;
 let panelTab = null;
 const owned = new Set();
 
-const showPanel = () => { if (panelTab && !panelTab.isClosed()) panelTab.bringToFront().catch(() => {}); };
+/* 面板标签丢失时重建（浏览器被关掉再拉起会走到这里） */
+async function ensurePanel() {
+  if (panelTab && !panelTab.isClosed()) return panelTab;
+  const found = ctx.pages().find((x) => !x.isClosed() && x.url().startsWith(`http://127.0.0.1:${PORT}`));
+  panelTab = found || (await newTab(`http://127.0.0.1:${PORT}/`));
+  return panelTab;
+}
+
+const showPanel = () => {
+  ensurePanel().then((tab) => tab.bringToFront().catch(() => {})).catch(() => {});
+};
 
 async function connect() {
   try { return await chromium.connectOverCDP(`http://127.0.0.1:${CDP}`, { timeout: 3000 }); }
@@ -164,6 +174,10 @@ async function openLoginPage() {
   if (!p) p = workTab && !workTab.isClosed() ? workTab : await newTab();
   workTab = p;
   if (!/sso\.unipus\.cn/.test(p.url())) await p.goto(SSO_URL, { waitUntil: "domcontentloaded", timeout: 30000 }).catch(() => {});
+  await ensurePanel();
+  for (const q of ctx.pages()) {
+    if (/^(chrome:\/\/(newtab|new-tab-page)\/?|about:blank)$/i.test(q.url())) await safeClose(q);
+  }
   await p.bringToFront().catch(() => {});
   S.phase = "login";
   S.loggedIn = false;
@@ -452,7 +466,7 @@ async function brushCourse(player, course) {
   const skippedUnknown = tree.length - todo.length - tree.filter(isDone).length;
   log(`${course.name}：内容 ${tree.length} 项，待处理 ${todo.length} 项` + (skippedUnknown > 0 ? `（另有 ${skippedUnknown} 项状态未获取，已跳过）` : ""));
 
-  course.done = tree.length - todo.length;
+  course.done = tree.filter(isDone).length;
   let gap = 12000;
   let ok = 0;
   let throttled = false;
@@ -541,7 +555,7 @@ function toRows(all, keep) {
         total,
         done: kind === "finished" ? total : (old?.done || 0),
         ok: old?.ok || 0,
-        state: kind === "run" ? (old?.state === "done" ? "done" : "wait") : "skip",
+        state: kind === "run" ? "wait" : "skip",
       };
     })
     .sort((a, b) => rank[a.kind] - rank[b.kind]);
@@ -697,6 +711,7 @@ app.post("/api/resume", (_, res) => {
 });
 
 app.post("/api/reset", (_, res) => {
+  if (S.running) return res.json({ ok: false, error: "任务执行中，请先停止" });
   S.running = false;
   S.stop = false;
   S.courses = [];
@@ -719,13 +734,15 @@ const server = app.listen(PORT, "127.0.0.1", async () => {
   console.log(`\n  utalk · http://127.0.0.1:${PORT}\n`);
   try {
     await ensureBrowser();
-    for (const q of ctx.pages()) {
-      if (/^(chrome:\/\/(newtab|new-tab-page)\/?|about:blank)$/i.test(q.url())) await q.close().catch(() => {});
-    }
     const panels = ctx.pages().filter((x) => x.url().startsWith(`http://127.0.0.1:${PORT}`));
     if (panels.length) panelTab = panels[0];
     else panelTab = await newTab(`http://127.0.0.1:${PORT}/`);
     for (const extra of panels.slice(1)) await safeClose(extra);
+
+    // 面板已就位，再清掉启动时留下的空白页
+    for (const q of ctx.pages()) {
+      if (/^(chrome:\/\/(newtab|new-tab-page)\/?|about:blank)$/i.test(q.url())) await safeClose(q);
+    }
 
     const ssoPages = ctx.pages().filter((x) => /sso\.unipus\.cn/.test(x.url()));
     for (const extra of ssoPages.slice(1)) await safeClose(extra);
