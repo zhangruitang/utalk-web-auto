@@ -8,6 +8,7 @@ import { spawn } from "node:child_process";
 import path from "node:path";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
+import crypto from "node:crypto";
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 7790);
@@ -16,6 +17,16 @@ const PROFILE = path.join(DIR, ".profile");
 const WORKBENCH = "https://utalk.unipus.cn/v2/pc/tm/s/classCourse";
 const SSO_URL = "https://sso.unipus.cn/sso/login?service=https://utalk.unipus.cn/v2/pc";
 const TASK = (id, type) => `${WORKBENCH}/taskView/${id}/${type}`;
+
+/* 控制接口令牌：只发给同源页面，阻断跨站表单伪造 */
+const API_TOKEN = crypto.randomUUID();
+
+/* 严格按主机名判断，避免 utalk.unipus.cn.evil.com 这类地址被误认 */
+const hostOf = (u) => { try { return new URL(u).hostname.toLowerCase(); } catch { return ""; } };
+const isHost = (u, list) => list.includes(hostOf(u));
+const UTALK_HOSTS = ["utalk.unipus.cn"];
+const CONTENT_HOSTS = ["ucontent.unipus.cn"];
+const SSO_HOSTS = ["sso.unipus.cn"];
 
 /* ============================ 状态 ============================ */
 const S = {
@@ -37,7 +48,7 @@ const push = (o) => {
   const s = `data: ${JSON.stringify(o)}\n\n`;
   for (const c of clients) { try { c.write(s); } catch {} }
 };
-const save = () => push({ type: "state", ...S });
+const save = () => push({ type: "state", ...S, token: API_TOKEN });
 const log = (text, kind = "") => { console.log(text); push({ type: "log", text, kind, t: Date.now() }); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /* 长等待用这个：每 0.5 秒看一次停止标志，保证“停止”立即生效 */
@@ -82,7 +93,20 @@ async function connect() {
   catch { return null; }
 }
 
+let browserPromise = null;
+
 async function ensureBrowser() {
+  if (ctx) return ctx;
+  if (browserPromise) return browserPromise;
+  browserPromise = startBrowser();
+  try {
+    return await browserPromise;
+  } finally {
+    browserPromise = null;
+  }
+}
+
+async function startBrowser() {
   let b = await connect();
   if (b) { ctx = b.contexts()[0]; return ctx; }
 
@@ -142,7 +166,7 @@ async function closeOwned() {
 /* 关掉上一轮残留的播放器/任务页，再清掉本会话开过的标签 */
 async function clearStrayTabs() {
   for (const q of ctx.pages()) {
-    if (/ucontent\.unipus\.cn|taskView|exercise-detail/.test(q.url())) await safeClose(q);
+    if (isHost(q.url(), CONTENT_HOSTS) || (isHost(q.url(), UTALK_HOSTS) && /\/(taskView|exercise-detail)/.test(q.url()))) await safeClose(q);
   }
   await closeOwned();
 }
@@ -161,7 +185,7 @@ const loggedIn = (p) => p.evaluate(() => {
 async function anyLoggedIn() {
   if (!ctx) return false;
   for (const q of ctx.pages()) {
-    if (!/utalk\.unipus\.cn/.test(q.url())) continue;
+    if (!isHost(q.url(), UTALK_HOSTS)) continue;
     if (await loggedIn(q)) return q;
   }
   return false;
@@ -173,11 +197,11 @@ const isBlankTab = (x) => /^(chrome:\/\/(newtab|new-tab-page|intro|welcome)\/?|a
 /* 把官方登录页推到前台，用户自己输账号密码 */
 async function openLoginPage() {
   // 已经开着登录页就直接复用，不再新开标签
-  let p = ctx.pages().find((x) => !x.isClosed() && /sso\.unipus\.cn/.test(x.url()));
+  let p = ctx.pages().find((x) => !x.isClosed() && isHost(x.url(), SSO_HOSTS));
   if (!p) p = ctx.pages().find((x) => !x.isClosed() && isBlankTab(x));
   if (!p) p = workTab && !workTab.isClosed() ? workTab : await newTab();
   workTab = p;
-  if (!/sso\.unipus\.cn/.test(p.url())) await p.goto(SSO_URL, { waitUntil: "domcontentloaded", timeout: 30000 }).catch(() => {});
+  if (!isHost(p.url(), SSO_HOSTS)) await p.goto(SSO_URL, { waitUntil: "domcontentloaded", timeout: 30000 }).catch(() => {});
   await ensurePanel();
   for (const q of ctx.pages()) {
     if (q !== p && /^(chrome:\/\/(newtab|new-tab-page)\/?|about:blank)$/i.test(q.url())) await safeClose(q);
@@ -194,7 +218,7 @@ async function openLoginPage() {
 async function ensureLogin() {
   if (!workTab || workTab.isClosed()) workTab = await newTab();
   const p = workTab;
-  if (!/classCourse|login|sso/.test(p.url())) await p.goto(WORKBENCH, { waitUntil: "domcontentloaded" }).catch(() => {});
+  if (!/\/classCourse/.test(p.url()) && !isHost(p.url(), SSO_HOSTS) && !/\/login/.test(p.url())) await p.goto(WORKBENCH, { waitUntil: "domcontentloaded" }).catch(() => {});
   await sleep(2500);
 
   if (await anyLoggedIn()) { S.loggedIn = true; showPanel(); return p; }
@@ -277,12 +301,12 @@ async function openPlayer(course) {
   const pop = await popupP;
   if (pop) {
     owned.add(pop);
-    if (/ucontent|exercise-detail/.test(pop.url())) target = pop;
+    if (isHost(pop.url(), CONTENT_HOSTS) || /\/exercise-detail/.test(pop.url())) target = pop;
   }
 
   const selectors = ["li.courseware a", "li.group a", 'a[href*="/courseware/"]', "div[class*=item] a", "div[class*=card] a"];
   for (const sel of selectors) {
-    if (/ucontent\.unipus\.cn/.test(target.url())) break;
+    if (isHost(target.url(), CONTENT_HOSTS)) break;
     const loc = target.locator(sel).first();
     if (await loc.count().catch(() => 0)) {
       await loc.click({ timeout: 8000 }).catch(() => {});
@@ -291,21 +315,23 @@ async function openPlayer(course) {
   }
 
   for (let i = 0; i < 30; i++) {
-    if (/ucontent\.unipus\.cn/.test(target.url())) break;
+    if (S.stop) throw PAUSED;
+    if (isHost(target.url(), CONTENT_HOSTS)) break;
     await sleep(1000);
   }
-  if (!/ucontent\.unipus\.cn/.test(target.url())) {
+  if (!isHost(target.url(), CONTENT_HOSTS)) {
     await target.goto(WORKBENCH, { waitUntil: "domcontentloaded" }).catch(() => {});
     await sleep(6000);
     await target.getByText(course.name, { exact: false }).first().click({ timeout: 8000 }).catch(() => {});
     for (let i = 0; i < 20; i++) {
-      if (/ucontent\.unipus\.cn/.test(target.url())) break;
-      const p2 = ctx.pages().find((x) => /ucontent\.unipus\.cn/.test(x.url()));
+      if (S.stop) throw PAUSED;
+      if (isHost(target.url(), CONTENT_HOSTS)) break;
+      const p2 = ctx.pages().find((x) => isHost(x.url(), CONTENT_HOSTS));
       if (p2) { owned.add(p2); target = p2; break; }
       await sleep(1000);
     }
   }
-  if (!/ucontent\.unipus\.cn/.test(target.url())) throw new Error("打不开播放器页面");
+  if (!isHost(target.url(), CONTENT_HOSTS)) throw new Error("打不开播放器页面");
 
   await target.waitForLoadState("domcontentloaded").catch(() => {});
   showPanel();
@@ -473,6 +499,8 @@ async function brushCourse(player, course) {
   course.done = tree.filter(isDone).length;
   let gap = 12000;
   let ok = 0;
+  let skipped = 0;
+  let failed = 0;
   let throttled = false;
 
   for (let i = 0; i < todo.length; i++) {
@@ -487,6 +515,7 @@ async function brushCourse(player, course) {
 
     let n = -1, reason = "timeout";
     for (let w = 0; w < 24; w++) {
+      if (S.stop) throw PAUSED;
       const v = await player.evaluate(READ_Q, t.leaf).catch(() => null);
       if (typeof v === "number") { n = v; reason = ""; break; }
       reason = v || reason;
@@ -503,12 +532,18 @@ async function brushCourse(player, course) {
     if (n <= 0) {
       if (isPure(t.base)) {
         const m = await mark(player, courseId, t.leaf);
-        if (m.ok) { ok++; log(`第 ${i + 1}/${todo.length} 项 · ${t.label || t.leaf} · ${typeName(t.base)}：学习进度已记录`); }
-        else log(`第 ${i + 1}/${todo.length} 项 · ${t.label || t.leaf} · ${typeName(t.base)}：学习进度记录失败`, "warn");
+        if (m.ok) {
+          ok++;
+          course.done = (course.done || 0) + 1;
+          log(`第 ${i + 1}/${todo.length} 项 · ${t.label || t.leaf} · ${typeName(t.base)}：学习进度已记录`);
+        } else {
+          failed++;
+          log(`第 ${i + 1}/${todo.length} 项 · ${t.label || t.leaf} · ${typeName(t.base)}：学习进度记录失败`, "warn");
+        }
       } else {
+        skipped++;
         log(`第 ${i + 1}/${todo.length} 项 · ${t.label || t.leaf} · ${typeName(t.base)}：未检测到题目数据，已跳过`, "warn");
       }
-      course.done = (course.done || 0) + 1;
       save();
       await sleep(1500);
       continue;
@@ -529,20 +564,22 @@ async function brushCourse(player, course) {
 
     if (r.ok) {
       ok++;
+      course.done = (course.done || 0) + 1;
       log(`第 ${i + 1}/${todo.length} 项 · ${t.label || t.leaf} · ${typeName(t.base)}：题目 ${n} 道，得分 ${score}`);
     } else {
+      failed++;
       log(`第 ${i + 1}/${todo.length} 项 · ${t.label || t.leaf} · ${typeName(t.base)}：提交失败，${String(r.text).slice(0, 70)}`, "err");
     }
 
-    course.done = (course.done || 0) + 1;
     save();
     await wait(throttled ? 30000 : gap);
   }
 
   course.ok = ok;
-  course.state = todo.length === 0 || ok > 0 ? "done" : "error";
+  course.state = failed === 0 ? "done" : "error";
   save();
-  log(`${course.name}：本轮完成 ${ok} 项`, ok === todo.length ? "ok" : "warn");
+  const tail = [skipped ? `跳过 ${skipped}` : "", failed ? `失败 ${failed}` : ""].filter(Boolean).join("，");
+  log(`${course.name}：本轮成功 ${ok} 项` + (tail ? `，${tail}` : ""), failed ? "warn" : "ok");
 }
 
 /* 把平台清单转成面板行：未完成在前，已截止居中，已完成在后 */
@@ -680,13 +717,26 @@ async function resume() {
 /* ============================ HTTP ============================ */
 const app = express();
 app.use(express.json());
+
+/* 所有 POST 控制接口必须携带同源令牌，且来源必须是本机面板 */
+app.use((req, res, next) => {
+  if (req.method !== "POST" || !req.path.startsWith("/api/")) return next();
+  if (req.get("x-utalk-token") !== API_TOKEN) {
+    return res.status(403).json({ ok: false, error: "请求来源未通过校验" });
+  }
+  const origin = req.get("origin");
+  if (origin && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin)) {
+    return res.status(403).json({ ok: false, error: "请求来源未通过校验" });
+  }
+  next();
+});
 app.use(express.static(path.join(DIR, "public")));
 
-app.get("/api/state", (_, res) => res.json({ ...S }));
+app.get("/api/state", (_, res) => res.json({ ...S, token: API_TOKEN }));
 
 app.get("/api/events", (req, res) => {
   res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
-  res.write(`data: ${JSON.stringify({ type: "state", ...S })}\n\n`);
+  res.write(`data: ${JSON.stringify({ type: "state", ...S, token: API_TOKEN })}\n\n`);
   clients.add(res);
   req.on("close", () => clients.delete(res));
 });

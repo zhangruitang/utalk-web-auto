@@ -236,11 +236,13 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[<>&]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;" }[c]));
 const phaseText = { idle: "就绪", login: "等待登录", scan: "读取清单", run: "执行中", paused: "已暂停", done: "已完成", error: "执行异常" };
 let running = false, loggedIn = false, lastState = {}, rows = new Map();
+let apiToken = "";
 
 const show = (el, on) => { el.hidden = !on; };
 
 function paint(s) {
   lastState = s;
+  if (s.token) apiToken = s.token;
   running = !!s.running;
   loggedIn = !!s.loggedIn;
 
@@ -386,7 +388,16 @@ function applyTheme(mode) {
 $("theme").onclick = () => applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
 applyTheme(document.documentElement.dataset.theme || "light");
 
-const post = (url) => fetch(url, { method: "POST" });
+const post = async (url) => {
+  try {
+    const r = await fetch(url, { method: "POST", headers: { "x-utalk-token": apiToken } }).then((x) => x.json());
+    if (!r.ok) dialog("操作未完成", r.error || "服务未响应");
+    return r;
+  } catch {
+    dialog("操作未完成", "无法连接本地服务");
+    return { ok: false };
+  }
+};
 
 $("halt").onclick = () => post("/api/stop");
 $("resume").onclick = () => post("/api/resume");
@@ -395,7 +406,8 @@ $("openlogin").onclick = () => post("/api/open-login");
 
 $("start").onclick = async () => {
   $("start").disabled = true;
-  const r = await fetch("/api/start", { method: "POST" }).then((x) => x.json()).catch(() => ({ ok: false }));
+  const r = await fetch("/api/start", { method: "POST", headers: { "x-utalk-token": apiToken } })
+    .then((x) => x.json()).catch(() => ({ ok: false }));
   if (!r.ok) { $("start").disabled = false; dialog("无法开始", r.error || "服务没有响应"); }
 };
 
