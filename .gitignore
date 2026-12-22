@@ -1,5 +1,6 @@
 # 依赖与浏览器配置（含登录态，绝不能提交）
 node_modules/
+.runtime/
 .profile/
 
 # 运行日志与临时截图

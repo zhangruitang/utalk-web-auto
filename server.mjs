@@ -83,6 +83,11 @@ async function ensureBrowser() {
   ].find((p) => p && fs.existsSync(p));
   if (!exe) throw new Error("未找到 Chrome，请先安装 Google Chrome");
 
+  // 上次异常退出可能留下单例锁，清掉否则新窗口开不出标签页
+  for (const f of ["SingletonLock", "SingletonCookie", "SingletonSocket"]) {
+    try { fs.rmSync(path.join(PROFILE, f), { force: true, recursive: true }); } catch {}
+  }
+
   for (let attempt = 1; attempt <= 2; attempt++) {
     spawn(exe, [
       `--remote-debugging-port=${CDP}`,

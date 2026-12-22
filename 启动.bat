@@ -2,17 +2,53 @@
 chcp 65001 >nul
 title utalk
 cd /d "%~dp0"
+setlocal
 
+set "NODE_DIR="
+set "NPM_CMD=npm"
+
+rem 1) prefer Node.js already installed on the machine
 where node >nul 2>nul
+if not errorlevel 1 (
+  set "NODE_DIR="
+  goto :have_node
+)
+
+rem 2) reuse a previously downloaded runtime
+if exist "%~dp0.runtime\node.exe" (
+  set "NODE_DIR=%~dp0.runtime"
+  set "NPM_CMD=%~dp0.runtime\npm.cmd"
+  goto :have_node
+)
+
+rem 3) download a portable Node.js runtime (one time, needs network)
+echo [setup] Node.js not found, downloading runtime...
+set "ZIP=%TEMP%\utalk-node.zip"
+set "PS=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
+"%PS%" -NoProfile -ExecutionPolicy Bypass -Command "$ProgressPreference='SilentlyContinue'; Invoke-WebRequest -Uri 'https://nodejs.org/dist/v20.18.1/node-v20.18.1-win-x64.zip' -OutFile '%ZIP%'; Expand-Archive -Path '%ZIP%' -DestinationPath '%~dp0.runtime' -Force; Remove-Item '%ZIP%' -Force"
 if errorlevel 1 (
-  echo [ERROR] Node.js not found. Install it first: https://nodejs.org
+  echo [ERROR] Download failed. Check your network and run again.
   pause
   exit /b 1
 )
+if exist "%~dp0.runtime\node-v20.18.1-win-x64\node.exe" (
+  move /y "%~dp0.runtime\node-v20.18.1-win-x64" "%~dp0.runtime-tmp" >nul
+  rmdir /s /q "%~dp0.runtime" >nul
+  move /y "%~dp0.runtime-tmp" "%~dp0.runtime" >nul
+)
+if not exist "%~dp0.runtime\node.exe" (
+  echo [ERROR] Runtime extraction failed. Delete .runtime and run again.
+  pause
+  exit /b 1
+)
+set "NODE_DIR=%~dp0.runtime"
+set "NPM_CMD=%~dp0.runtime\npm.cmd"
+
+:have_node
 
 if not exist node_modules (
   echo Installing dependencies...
-  call npm install --no-audit --no-fund
+  call "%NPM_CMD%" install --no-audit --no-fund
   if errorlevel 1 (
     echo [ERROR] npm install failed. Check your network.
     pause
@@ -20,10 +56,14 @@ if not exist node_modules (
   )
 )
 
-rem stop the previous instance on port 7790 so this launch always works
+rem stop a previous instance on port 7790 so this launch always works
 for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":7790" ^| findstr "LISTENING"') do (
   taskkill /F /PID %%a >nul 2>nul
 )
 
-node server.mjs
+if defined NODE_DIR (
+  "%NODE_DIR%\node.exe" server.mjs
+) else (
+  node server.mjs
+)
 pause
