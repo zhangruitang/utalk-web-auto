@@ -1,9 +1,12 @@
 {
   "name": "utalk-web-auto",
   "version": "1.0.0",
+  "license": "MIT",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "start": "node server.mjs"
   },
