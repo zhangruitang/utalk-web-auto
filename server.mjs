@@ -287,10 +287,24 @@ async function listCourses(p) {
 async function openPlayer(course) {
   if (!workTab || workTab.isClosed()) workTab = await newTab();
   const tab = workTab;
+  const before = new Set(ctx.pages());
+  const panelPrefix = `http://127.0.0.1:${PORT}`;
+
+  /* 点击后新开的页面都可能是播放器，口语课并不在 ucontent 域名下 */
+  const adoptNew = () => {
+    const found = ctx.pages().find(
+      (x) => !before.has(x) && !x.url().startsWith(panelPrefix) && !isHost(x.url(), SSO_HOSTS)
+    );
+    if (!found) return null;
+    owned.add(found);
+    if (!isHost(found.url(), CONTENT_HOSTS)) log(`播放器打开在 ${hostOf(found.url()) || "未知页面"}`);
+    return found;
+  };
+
   await tab.goto(TASK(course.id, course.type), { waitUntil: "domcontentloaded", timeout: 30000 }).catch(() => {});
   await sleep(5000);
 
-  const popupP = ctx.waitForEvent("page", { timeout: 7000 }).catch(() => null);
+  const popupP = ctx.waitForEvent("page", { timeout: 12000 }).catch(() => null);
   const detail = tab.locator('a[href*="/exercise-detail/"]').first();
   if (await detail.count().catch(() => 0)) {
     await detail.click({ timeout: 8000 }).catch(() => {});
@@ -303,6 +317,7 @@ async function openPlayer(course) {
     owned.add(pop);
     if (isHost(pop.url(), CONTENT_HOSTS) || /\/exercise-detail/.test(pop.url())) target = pop;
   }
+  if (target === tab) target = adoptNew() || tab;
 
   const selectors = ["li.courseware a", "li.group a", 'a[href*="/courseware/"]', "div[class*=item] a", "div[class*=card] a"];
   for (const sel of selectors) {
@@ -314,11 +329,27 @@ async function openPlayer(course) {
     }
   }
 
+  /* 部分课程入口是按钮而非链接 */
+  if (!isHost(target.url(), CONTENT_HOSTS)) {
+    for (const txt of ["进入学习", "开始学习", "继续学习", "开始", "继续"]) {
+      const loc = target.getByText(txt, { exact: false }).first();
+      if (await loc.count().catch(() => 0)) {
+        await loc.click({ timeout: 6000 }).catch(() => {});
+        await sleep(5000);
+        break;
+      }
+    }
+  }
+
   for (let i = 0; i < 30; i++) {
     if (S.stop) throw PAUSED;
     if (isHost(target.url(), CONTENT_HOSTS)) break;
+    const fresh = adoptNew();
+    if (fresh) { target = fresh; break; }
     await sleep(1000);
   }
+
+  /* 兜底：回到工作台，按课程名点进去 */
   if (!isHost(target.url(), CONTENT_HOSTS)) {
     await target.goto(WORKBENCH, { waitUntil: "domcontentloaded" }).catch(() => {});
     await sleep(6000);
@@ -326,12 +357,17 @@ async function openPlayer(course) {
     for (let i = 0; i < 20; i++) {
       if (S.stop) throw PAUSED;
       if (isHost(target.url(), CONTENT_HOSTS)) break;
-      const p2 = ctx.pages().find((x) => isHost(x.url(), CONTENT_HOSTS));
-      if (p2) { owned.add(p2); target = p2; break; }
+      const fresh = adoptNew();
+      if (fresh) { target = fresh; break; }
       await sleep(1000);
     }
   }
-  if (!isHost(target.url(), CONTENT_HOSTS)) throw new Error("打不开播放器页面");
+
+  if (!isHost(target.url(), CONTENT_HOSTS)) {
+    const frame = tab.frames().find((f) => isHost(f.url(), CONTENT_HOSTS));
+    if (frame) throw new Error("播放器以内嵌框架打开，暂不支持");
+    throw new Error(`打不开播放器页面，当前地址 ${String(target.url()).slice(0, 70)}`);
+  }
 
   await target.waitForLoadState("domcontentloaded").catch(() => {});
   showPanel();
