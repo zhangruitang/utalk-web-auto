@@ -4,12 +4,15 @@ title utalk
 cd /d "%~dp0"
 setlocal
 
-set "NODE_DIR="
+set "NODE_EXE=node"
 set "NPM_CMD=npm"
 
 rem 1) use system Node.js when it is 18 or newer
 where node >nul 2>nul
 if errorlevel 1 goto :try_runtime
+for /f "delims=" %%a in ('where node') do set "NODE_EXE=%%a"
+for %%a in ("%NODE_EXE%") do set "NODE_BIN=%%~dpa"
+set "NPM_CMD=%NODE_BIN%npm.cmd"
 set "NODE_MAJOR="
 for /f "tokens=1 delims=." %%a in ('node -p "process.versions.node" 2^>nul') do set "NODE_MAJOR=%%a"
 if not defined NODE_MAJOR goto :try_runtime
@@ -19,7 +22,7 @@ goto :have_node
 rem 2) reuse a previously downloaded runtime
 :try_runtime
 if exist "%~dp0.runtime\node.exe" (
-  set "NODE_DIR=%~dp0.runtime"
+  set "NODE_EXE=%~dp0.runtime\node.exe"
   set "NPM_CMD=%~dp0.runtime\npm.cmd"
   goto :have_node
 )
@@ -44,7 +47,7 @@ if not exist "%~dp0.runtime\node.exe" (
   pause
   exit /b 1
 )
-set "NODE_DIR=%~dp0.runtime"
+set "NODE_EXE=%~dp0.runtime\node.exe"
 set "NPM_CMD=%~dp0.runtime\npm.cmd"
 
 :have_node
@@ -64,9 +67,5 @@ for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":7790" ^| findstr "LISTENING
   taskkill /F /PID %%a >nul 2>nul
 )
 
-if defined NODE_DIR (
-  "%NODE_DIR%\node.exe" server.mjs
-) else (
-  node server.mjs
-)
+"%NODE_EXE%" server.mjs
 pause
